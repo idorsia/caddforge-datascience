@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling", "hatch-vcs"]
+requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
@@ -8,13 +8,13 @@ description = "Data science utilities for the CADDForge toolbox (CSV plotting, p
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-  "caddforge-core>=0.21.0",
+  "caddforge-core>=0.27.0",
   "pandas>=2.1",
   "bokeh>=3.3",
   "scipy>=1.10",
   "matplotlib>=3.7",
 ]
-dynamic = ["version"]
+version = "0.6.0"
 authors = [
   { name = "Manuel Sellner", email = "manuel.sellner@idorsia.com" },
   { name = "Christoph Sager", email = "christoph.sager@idorsia.com" },
@@ -27,9 +27,6 @@ datascience-distribution-diagnostics = "cadd_datascience.tool:DistributionDiagno
 
 [tool.hatch.metadata]
 allow-direct-references = true
-
-[tool.hatch.version]
-source = "vcs"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cadd_datascience"]

@@ -1,7 +1,7 @@
 # CADDForge Data Science Tooling
 
 Install this plugin with `python -m pip install caddforge-datascience`. It depends directly
-on `caddforge-core>=0.21.0`; Python imports and CLI commands still use `caddforge`.
+on `caddforge-core>=0.27.0`; Python imports and CLI commands still use `caddforge`.
 For the complete public toolbox, including user-facing extras, install
 `python -m pip install caddforge`. When migrating an existing environment, uninstall
 the former `caddforge` core distribution before installing renamed core and updated plugins.
@@ -129,7 +129,7 @@ and `pypi` environment before pushing release tags. Runtime CADDForge
 dependencies must already be available publicly; publish core first,
 and publish docking/descriptors before MD.
 
-## Portable table tools (unreleased)
+## Portable table tools
 
 With a Host v1 Core, upload a table and bind its handle as the sole item on
 `table`. Select columns from the retained file. Review uses the workflow parser
