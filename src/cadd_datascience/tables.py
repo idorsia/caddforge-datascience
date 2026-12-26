@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import math
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -82,3 +83,15 @@ def write_diagnostics(path: Path, report: dict[str, Any]) -> None:
 def scalar_metrics(values: dict[str, Any]) -> dict[str, float | int | str]:
     """Only publish available finite scalar metrics."""
     return {k: v for k, v in finite_values(values).items() if v is not None}
+
+
+def read_table(path: Path, **kwargs: Any) -> pd.DataFrame:
+    """Reject implicit index inference and truncation before assigning row numbers."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", pd.errors.ParserWarning)
+        try:
+            return pd.read_csv(path, index_col=False, **kwargs)
+        except pd.errors.ParserWarning as exc:
+            raise ValueError(
+                "CSV fields do not match the header or parser settings"
+            ) from exc

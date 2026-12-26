@@ -87,6 +87,7 @@ def test_file_only_batch(tmp_path: Path, scatter: bool) -> None:
     )
     for csv_text in [
         "value,y,c\n11,1,2,3\n12,2,4,5\n",
+        "value,y,c\n0,1,2,3\n1,2,4,5\n",
         "changed,y,c\n1,2,3\n",
         "value,y,c\ninvalid,2,3\n",
     ]:

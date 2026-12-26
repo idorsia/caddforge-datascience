@@ -46,7 +46,7 @@ from caddforge.core.job_registry import record_job, update_status
 from caddforge.core.result import Result
 from caddforge.core.workflow import Workflow
 
-from ..tables import scalar_metrics, scatter_series
+from ..tables import read_table, scalar_metrics, scatter_series
 
 logger = logging.getLogger(__name__)
 
@@ -257,10 +257,7 @@ class CsvScatterWorkflow(Workflow):
             read_kwargs.update({"sep": None, "engine": "python"})
         else:
             read_kwargs["sep"] = self.config.csv_sep
-        frame = pd.read_csv(self.config.csv_path, **read_kwargs)
-        if not isinstance(frame.index, pd.RangeIndex):
-            raise ValueError("Table rows contain extra fields beyond the header")
-        return frame
+        return read_table(self.config.csv_path, **read_kwargs)
 
     def _select_and_clean_data(self, df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
         """Return a filtered dataframe limited to required columns and cleaned."""

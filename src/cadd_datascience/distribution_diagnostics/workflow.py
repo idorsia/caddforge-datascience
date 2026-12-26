@@ -19,7 +19,7 @@ from caddforge.core.job_registry import record_job, update_status
 from caddforge.core.result import Result
 from caddforge.core.workflow import Workflow
 
-from ..tables import finite_values, scalar_metrics, write_diagnostics, write_series
+from ..tables import read_table, finite_values, scalar_metrics, write_diagnostics, write_series
 
 logger = logging.getLogger(__name__)
 
@@ -169,9 +169,7 @@ class DistributionDiagnosticsWorkflow(Workflow):  # type: ignore[misc]
     @staticmethod
     def numeric_values(cfg: DistributionDiagnosticsConfig) -> np.ndarray:
         """Load the selected numeric observations for validation and analysis."""
-        df = pd.read_csv(cfg.csv_path)
-        if not isinstance(df.index, pd.RangeIndex):
-            raise ValueError("Table rows contain extra fields beyond the header")
+        df = read_table(cfg.csv_path)
         if cfg.column not in df.columns:
             raise ValueError(f"Column '{cfg.column}' not found. Available: {list(df.columns)}")
 
