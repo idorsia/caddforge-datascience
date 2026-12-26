@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import numpy as np
 import pandas as pd
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from caddforge.config import BaseConfig
 from caddforge.core.execution import default_run_directory
@@ -51,6 +51,23 @@ class DistributionDiagnosticsConfig(BaseConfig):  # type: ignore[misc]
     )
     plot_filename: str = Field(default="distribution_diagnostics.png", description="Saved plot filename under results/.")
     results_filename: str = Field(default="results.json", description="Saved JSON report under results/.")
+
+    @model_validator(mode="after")
+    def _distinct_outputs(self) -> DistributionDiagnosticsConfig:
+        reserved = {"histogram.csv", "quantiles.csv", "diagnostics.csv"}
+        plot = Path(self.plot_filename).name
+        report = self.report_name.name
+        if plot in reserved | {report, "results.json", "result_record.json"} or report in reserved:
+            raise ValueError("Output filenames conflict with reserved results")
+        return self
+
+    @property
+    def report_name(self) -> Path:
+        """Keep the scientific report separate from canonical job records."""
+        name = Path(self.results_filename)
+        if name.name in {"results.json", "result_record.json"}:
+            return Path("distribution_report.json")
+        return name
 
     @classmethod
     def example(cls) -> dict:  # pragma: no cover
@@ -153,6 +170,8 @@ class DistributionDiagnosticsWorkflow(Workflow):  # type: ignore[misc]
     def numeric_values(cfg: DistributionDiagnosticsConfig) -> np.ndarray:
         """Load the selected numeric observations for validation and analysis."""
         df = pd.read_csv(cfg.csv_path)
+        if not isinstance(df.index, pd.RangeIndex):
+            raise ValueError("Table rows contain extra fields beyond the header")
         if cfg.column not in df.columns:
             raise ValueError(f"Column '{cfg.column}' not found. Available: {list(df.columns)}")
 
@@ -191,10 +210,7 @@ class DistributionDiagnosticsWorkflow(Workflow):  # type: ignore[misc]
             "recommendation": recommendation,
         }
 
-        # Core publishes canonical job records at both legacy result names.
-        report_path = results_dir / cfg.results_filename
-        if report_path.name in {"results.json", "result_record.json"}:
-            report_path = results_dir / "distribution_report.json"
+        report_path = results_dir / cfg.report_name
         report = finite_values(report)
         write_diagnostics(results_dir / "diagnostics.csv", report)
         report_path.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
@@ -239,6 +255,12 @@ class DistributionDiagnosticsWorkflow(Workflow):  # type: ignore[misc]
         n = int(x.size)
         rng = np.random.default_rng(seed)
 
+        if n >= 3 and np.all(x == x[0]):
+            return {
+                "shapiro_p": float("nan"), "shapiro_note": "constant",
+                "dagostino_p": float("nan"), "anderson_stat": float("nan"),
+                "anderson_5pct_crit": None, "anderson_pass_5pct": None,
+            }
         if n >= 3:
             x_sw = x if n <= sample_size else rng.choice(x, sample_size, replace=False)
             out["shapiro_p"] = float(stats.shapiro(x_sw).pvalue)
@@ -286,6 +308,8 @@ class DistributionDiagnosticsWorkflow(Workflow):  # type: ignore[misc]
 
         raw_score = score(raw_tests)
         log_score = score(log_tests)
+        if not np.isfinite(raw_score):
+            return "Insufficient variation or observations to assess normality"
         if log_desc and log_tests:
             try:
                 if (log_score > raw_score * 1.5) and (float(log_desc.get("skew", 0.0)) ** 2 < float(raw_desc.get("skew", 0.0)) ** 2):

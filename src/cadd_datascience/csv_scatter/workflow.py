@@ -140,6 +140,13 @@ class CsvScatterConfig(BaseConfig):
         description="Filename for the generated interactive plot (placed in results/).",
     )
 
+    @field_validator("output_filename")
+    @classmethod
+    def _distinct_plot(cls, value: str) -> str:
+        if Path(value).name in {"filtered_data.csv", "scatter_series.csv", "results.json", "result_record.json"}:
+            raise ValueError("Plot filename conflicts with a reserved result")
+        return value
+
     @field_validator("hover_columns", mode="before")
     @classmethod
     def _normalize_hover(cls, value: Any) -> list[str]:
@@ -250,7 +257,10 @@ class CsvScatterWorkflow(Workflow):
             read_kwargs.update({"sep": None, "engine": "python"})
         else:
             read_kwargs["sep"] = self.config.csv_sep
-        return pd.read_csv(self.config.csv_path, **read_kwargs)
+        frame = pd.read_csv(self.config.csv_path, **read_kwargs)
+        if not isinstance(frame.index, pd.RangeIndex):
+            raise ValueError("Table rows contain extra fields beyond the header")
+        return frame
 
     def _select_and_clean_data(self, df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
         """Return a filtered dataframe limited to required columns and cleaned."""
@@ -364,8 +374,8 @@ class CsvScatterWorkflow(Workflow):
 
     def _compute_metrics(self, df: pd.DataFrame) -> tuple[dict[str, float | int | str], str]:
         """Compute summary metrics (counts, correlations, simple regression) and render HTML."""
-        x = df[self.config.x_column].to_numpy()
-        y = df[self.config.y_column].to_numpy()
+        x = df[self.config.x_column].to_numpy(dtype=float)
+        y = df[self.config.y_column].to_numpy(dtype=float)
 
         def _finite_pairs(arr_x, arr_y, positive_y_only: bool = False):
             mask = np.isfinite(arr_x) & np.isfinite(arr_y)
@@ -374,12 +384,12 @@ class CsvScatterWorkflow(Workflow):
             return arr_x[mask], arr_y[mask]
 
         def _corr(arr_x, arr_y) -> float:
-            if arr_x.size < 2:
+            if arr_x.size < 2 or np.all(arr_x == arr_x[0]) or np.all(arr_y == arr_y[0]):
                 return float("nan")
             return float(np.corrcoef(arr_x, arr_y)[0, 1])
 
         def _ols(arr_x, arr_y) -> tuple[float, float, float, float]:
-            if arr_x.size < 2:
+            if arr_x.size < 2 or np.all(arr_x == arr_x[0]):
                 return float("nan"), float("nan"), float("nan"), float("nan")
             slope, intercept = np.polyfit(arr_x, arr_y, 1)
             y_pred = slope * arr_x + intercept
@@ -487,8 +497,8 @@ class CsvScatterWorkflow(Workflow):
         return metrics, metrics_html
 
     def _compute_thresholds(self, df: pd.DataFrame) -> tuple[float, float, dict[str, float]]:
-        x_vals = df[self.config.x_column].to_numpy()
-        y_vals = df[self.config.y_column].to_numpy()
+        x_vals = df[self.config.x_column].to_numpy(dtype=float)
+        y_vals = df[self.config.y_column].to_numpy(dtype=float)
         x_thr = float(self.config.x_threshold) if self.config.x_threshold is not None else float(
             np.nanmedian(x_vals)
         )
@@ -499,6 +509,11 @@ class CsvScatterWorkflow(Workflow):
         x_max = float(np.nanmax(x_vals))
         y_min = float(np.nanmin(y_vals))
         y_max = float(np.nanmax(y_vals))
+        # Equal slider limits are invalid in Bokeh. Keep thresholds and data unchanged.
+        if x_min == x_max:
+            x_max += max(1.0, abs(x_min) * 0.01)
+        if y_min == y_max:
+            y_max += max(1.0, abs(y_min) * 0.01)
         return x_thr, y_thr, {"x_min": x_min, "x_max": x_max, "y_min": y_min, "y_max": y_max}
 
     def _build_interactive_layout(self, df: pd.DataFrame, results_dir: Path, metrics_html: str) -> Path:
@@ -515,7 +530,7 @@ class CsvScatterWorkflow(Workflow):
 
         source_with_color = ColumnDataSource(df_with_color)
         source_without_color = ColumnDataSource(df_without_color)
-        source_all = ColumnDataSource(df[[self.config.x_column, self.config.y_column]])
+        source_all = ColumnDataSource(df[list(dict.fromkeys((self.config.x_column, self.config.y_column)))])
 
         axis_type_x = "log" if self.config.x_scale == "log" else "linear"
         axis_type_y = "log" if self.config.y_scale == "log" else "linear"

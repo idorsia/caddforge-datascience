@@ -38,8 +38,13 @@ def test_plotted_subsets(tmp_path: Path) -> None:
     path = tmp_path / "table.csv"
     pd.DataFrame({"value": values}).to_csv(path, index=False)
     config = DistributionDiagnosticsConfig(
-        csv_path=path, bins=8, clip_std=1, sample_size=100, random_seed=17,
-        run_directory=tmp_path / "run", registry_path=tmp_path / "registry.sqlite",
+        csv_path=path,
+        bins=8,
+        clip_std=1,
+        sample_size=100,
+        random_seed=17,
+        run_directory=tmp_path / "run",
+        registry_path=tmp_path / "registry.sqlite",
     )
     workflow = DistributionDiagnosticsWorkflow(config)
     result = workflow.run(workflow.prepare_job())
@@ -61,3 +66,26 @@ def test_plotted_subsets(tmp_path: Path) -> None:
         np.testing.assert_array_equal(bins["count"], counts)
         np.testing.assert_allclose(bins.left, edges[:-1])
         np.testing.assert_allclose(bins.right, edges[1:])
+
+
+def test_unavailable_constant_statistics(tmp_path: Path) -> None:
+    import json
+    import pytest
+
+    path = tmp_path / "input.csv"
+    path.write_text("value\n" + "2\n" * 10)
+    with pytest.raises(ValueError, match="reserved"):
+        DistributionDiagnosticsConfig(csv_path=path, results_filename="histogram.csv")
+    workflow = DistributionDiagnosticsWorkflow(
+        DistributionDiagnosticsConfig(
+            csv_path=path,
+            run_directory=tmp_path / "run",
+            registry_path=tmp_path / "registry.sqlite",
+        )
+    )
+    result = workflow.run(workflow.prepare_job())
+    report = json.loads(result.paths["report_json"].read_text())
+    for scale in ("raw", "log_positive"):
+        tests = report[scale]["tests"]
+        assert tests["anderson_pass_5pct"] is None
+        assert tests["shapiro_p"] is None and tests["shapiro_note"] == "constant"

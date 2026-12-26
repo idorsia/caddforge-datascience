@@ -70,3 +70,27 @@ def test_disabled_table_export(tmp_path: Path) -> None:
     assert result.status == JobStatus.COMPLETED
     assert set(result.paths) == {"plot_html"}
     assert not list((tmp_path / "run" / "results").glob("*.csv"))
+
+
+@pytest.mark.parametrize("x,y", [("x","x"), ("zero","x"), ("x","y")])
+def test_axis_selection(tmp_path: Path, x:str, y:str) -> None:
+    path = tmp_path / "input.csv"
+    path.write_text("zero,x,y\n0,1,4000000001\n0,2,4000000002\n0,3,4000000003\n")
+    workflow = CsvScatterWorkflow(CsvScatterConfig(
+        csv_path=path, x_column=x, y_column=y,
+        run_directory=tmp_path/"run", registry_path=tmp_path/"registry.sqlite",
+    ))
+    result = workflow.run(workflow.prepare_job())
+    assert result.status==JobStatus.COMPLETED
+    if x=="zero":
+        assert "ols_slope" not in result.metrics
+        assert "r2_identity" not in result.metrics
+        assert result.metrics["rmse_identity"]==pytest.approx((14/3)**0.5)
+        assert result.metrics["r2_identity_yref"]==pytest.approx(-6)
+        assert workflow._compute_thresholds(workflow._load_dataframe())[2]["x_max"]>0
+    elif x==y:
+        assert result.metrics["r2_identity"]==1
+    else:
+        assert result.metrics["r2_identity"]==pytest.approx(1-3*4000000000**2/2)
+    with pytest.raises(ValueError,match="reserved"):
+        CsvScatterConfig(csv_path=path,x_column=x,y_column=y,output_filename="scatter_series.csv")
