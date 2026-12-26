@@ -40,10 +40,13 @@ from bokeh.plotting import figure
 from pydantic import Field, field_validator, model_validator
 
 from caddforge.config import BaseConfig
+from caddforge.core.execution import default_run_directory
 from caddforge.core.job import Job, JobStatus
 from caddforge.core.job_registry import record_job, update_status
 from caddforge.core.result import Result
 from caddforge.core.workflow import Workflow
+
+from ..tables import read_table, scalar_metrics, scatter_series
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +140,13 @@ class CsvScatterConfig(BaseConfig):
         description="Filename for the generated interactive plot (placed in results/).",
     )
 
+    @field_validator("output_filename")
+    @classmethod
+    def _distinct_plot(cls, value: str) -> str:
+        if Path(value).name in {"filtered_data.csv", "scatter_series.csv", "results.json", "result_record.json"}:
+            raise ValueError("Plot filename conflicts with a reserved result")
+        return value
+
     @field_validator("hover_columns", mode="before")
     @classmethod
     def _normalize_hover(cls, value: Any) -> list[str]:
@@ -195,8 +205,7 @@ class CsvScatterWorkflow(Workflow):
     def _default_run_directory(self, job_id: str) -> Path:
         if self.config.run_directory:
             return Path(self.config.run_directory)
-        date_folder = datetime.now().astimezone().date().isoformat()
-        return Path("runs") / date_folder / job_id
+        return default_run_directory("runs", job_id)
 
     def prepare_job(self) -> Job:
         """Build a job object with metadata and persisted config."""
@@ -245,10 +254,16 @@ class CsvScatterWorkflow(Workflow):
         """Load CSV/TSV data with optional delimiter detection."""
         read_kwargs: dict[str, Any] = {"encoding": self.config.csv_encoding}
         if self.config.csv_sep is None:
-            read_kwargs.update({"sep": None, "engine": "python"})
+            # A delimiter sniffer can mistake a letter in a single header for a separator.
+            if self.config.x_column == self.config.y_column and list(
+                read_table(self.config.csv_path, nrows=0, **read_kwargs).columns
+            ) == [self.config.x_column]:
+                read_kwargs["sep"] = ","
+            else:
+                read_kwargs.update({"sep": None, "engine": "python"})
         else:
             read_kwargs["sep"] = self.config.csv_sep
-        return pd.read_csv(self.config.csv_path, **read_kwargs)
+        return read_table(self.config.csv_path, **read_kwargs)
 
     def _select_and_clean_data(self, df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
         """Return a filtered dataframe limited to required columns and cleaned."""
@@ -257,7 +272,8 @@ class CsvScatterWorkflow(Workflow):
         optional = [col for col in optional if col]
         required_for_export = required + optional + (self.config.hover_columns or [])
 
-        missing = [col for col in required if col not in df.columns]
+        required_for_export = list(dict.fromkeys(required_for_export))
+        missing = [col for col in required_for_export if col not in df.columns]
         if missing:
             raise ValueError(f"Columns not found in CSV: {missing}")
 
@@ -361,8 +377,8 @@ class CsvScatterWorkflow(Workflow):
 
     def _compute_metrics(self, df: pd.DataFrame) -> tuple[dict[str, float | int | str], str]:
         """Compute summary metrics (counts, correlations, simple regression) and render HTML."""
-        x = df[self.config.x_column].to_numpy()
-        y = df[self.config.y_column].to_numpy()
+        x = df[self.config.x_column].to_numpy(dtype=float)
+        y = df[self.config.y_column].to_numpy(dtype=float)
 
         def _finite_pairs(arr_x, arr_y, positive_y_only: bool = False):
             mask = np.isfinite(arr_x) & np.isfinite(arr_y)
@@ -371,12 +387,12 @@ class CsvScatterWorkflow(Workflow):
             return arr_x[mask], arr_y[mask]
 
         def _corr(arr_x, arr_y) -> float:
-            if arr_x.size < 2:
+            if arr_x.size < 2 or np.all(arr_x == arr_x[0]) or np.all(arr_y == arr_y[0]):
                 return float("nan")
             return float(np.corrcoef(arr_x, arr_y)[0, 1])
 
         def _ols(arr_x, arr_y) -> tuple[float, float, float, float]:
-            if arr_x.size < 2:
+            if arr_x.size < 2 or np.all(arr_x == arr_x[0]):
                 return float("nan"), float("nan"), float("nan"), float("nan")
             slope, intercept = np.polyfit(arr_x, arr_y, 1)
             y_pred = slope * arr_x + intercept
@@ -419,7 +435,8 @@ class CsvScatterWorkflow(Workflow):
         _ols_slope_log, _ols_intercept_log, r2_ols_logy, rmse_ols_logy = _ols(x_log, y_log)
 
         # Identity metrics in log space (requires both x and y > 0)
-        x_pos, y_pos = _finite_pairs(x, y, positive_y_only=True)
+        positive = (x_valid > 0) & (y_valid > 0)
+        x_pos, y_pos = x_valid[positive], y_valid[positive]
         x_log10 = np.log10(x_pos) if x_pos.size else x_pos
         y_log10 = np.log10(y_pos) if y_pos.size else y_pos
         r2_identity_log_xref, rmse_identity_log = _identity(x_log10, y_log10, reference="x")
@@ -484,8 +501,8 @@ class CsvScatterWorkflow(Workflow):
         return metrics, metrics_html
 
     def _compute_thresholds(self, df: pd.DataFrame) -> tuple[float, float, dict[str, float]]:
-        x_vals = df[self.config.x_column].to_numpy()
-        y_vals = df[self.config.y_column].to_numpy()
+        x_vals = df[self.config.x_column].to_numpy(dtype=float)
+        y_vals = df[self.config.y_column].to_numpy(dtype=float)
         x_thr = float(self.config.x_threshold) if self.config.x_threshold is not None else float(
             np.nanmedian(x_vals)
         )
@@ -496,6 +513,15 @@ class CsvScatterWorkflow(Workflow):
         x_max = float(np.nanmax(x_vals))
         y_min = float(np.nanmin(y_vals))
         y_max = float(np.nanmax(y_vals))
+        # Equal slider limits are invalid in Bokeh. Keep thresholds and data unchanged.
+        if x_min == x_max:
+            padding = max(1.0, abs(x_min) * 0.01)
+            x_min -= padding
+            x_max += padding
+        if y_min == y_max:
+            padding = max(1.0, abs(y_min) * 0.01)
+            y_min -= padding
+            y_max += padding
         return x_thr, y_thr, {"x_min": x_min, "x_max": x_max, "y_min": y_min, "y_max": y_max}
 
     def _build_interactive_layout(self, df: pd.DataFrame, results_dir: Path, metrics_html: str) -> Path:
@@ -512,7 +538,7 @@ class CsvScatterWorkflow(Workflow):
 
         source_with_color = ColumnDataSource(df_with_color)
         source_without_color = ColumnDataSource(df_without_color)
-        source_all = ColumnDataSource(df[[self.config.x_column, self.config.y_column]])
+        source_all = ColumnDataSource(df[list(dict.fromkeys((self.config.x_column, self.config.y_column)))])
 
         axis_type_x = "log" if self.config.x_scale == "log" else "linear"
         axis_type_y = "log" if self.config.y_scale == "log" else "linear"
@@ -610,8 +636,8 @@ class CsvScatterWorkflow(Workflow):
                 value=y_thr,
                 width=260,
             )
-            x_input = TextInput(title="", value=f"{x_thr:.3f}", width=90)
-            y_input = TextInput(title="", value=f"{y_thr:.3f}", width=90)
+            x_input = TextInput(title="", value=str(x_thr), width=90)
+            y_input = TextInput(title="", value=str(y_thr), width=90)
 
             callback = CustomJS(
                 args=dict(
@@ -648,10 +674,13 @@ class CsvScatterWorkflow(Workflow):
                             y_slider.value = v2;
                         }
                     } else if (cb_obj === x_slider) {
-                        x_input.value = x_slider.value.toFixed(3);
+                        x_input.value = String(x_slider.value);
                     } else if (cb_obj === y_slider) {
-                        y_input.value = y_slider.value.toFixed(3);
+                        y_input.value = String(y_slider.value);
                     }
+
+                    if (cb_obj === x_input) x_input.value = String(x_slider.value);
+                    if (cb_obj === y_input) y_input.value = String(y_slider.value);
 
                     var x_thr = x_slider.value;
                     var y_thr = y_slider.value;
@@ -672,12 +701,12 @@ class CsvScatterWorkflow(Workflow):
 
                     function positive_label(direction, field, thr) {
                         var op = direction === "low" ? "&lt;=" : "&gt;=";
-                        return field + " " + op + " " + thr.toFixed(3);
+                        return field + " " + op + " " + String(thr);
                     }
 
                     function negative_label(direction, field, thr) {
                         var op = direction === "low" ? "&gt;" : "&lt;";
-                        return field + " " + op + " " + thr.toFixed(3);
+                        return field + " " + op + " " + String(thr);
                     }
 
                     var tp = 0, fp = 0, fn = 0, tn = 0;
@@ -798,12 +827,15 @@ class CsvScatterWorkflow(Workflow):
             paths: dict[str, Path] = {"plot_html": plot_path}
             if filtered_csv_path:
                 paths["filtered_data_csv"] = filtered_csv_path
+                series = results_dir / "scatter_series.csv"
+                scatter_series(series, cleaned_df, self.config.x_column, self.config.y_column, self.config.color_column)
+                paths["scatter_series_csv"] = series
 
             result_obj = Result(
                 job_id=job.id,
                 tool_name=self.tool_name,
                 status=JobStatus.COMPLETED,
-                metrics=metrics,
+                metrics=scalar_metrics(metrics),
                 paths=paths,
                 extra={
                     "columns": {

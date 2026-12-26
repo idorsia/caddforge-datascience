@@ -10,13 +10,16 @@ from uuid import uuid4
 
 import numpy as np
 import pandas as pd
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from caddforge.config import BaseConfig
+from caddforge.core.execution import default_run_directory
 from caddforge.core.job import Job, JobStatus
 from caddforge.core.job_registry import record_job, update_status
 from caddforge.core.result import Result
 from caddforge.core.workflow import Workflow
+
+from ..tables import read_table, finite_values, scalar_metrics, write_diagnostics, write_series
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +50,24 @@ class DistributionDiagnosticsConfig(BaseConfig):  # type: ignore[misc]
         description="Also analyze log of positive values (requires at least 3 positive values).",
     )
     plot_filename: str = Field(default="distribution_diagnostics.png", description="Saved plot filename under results/.")
-    results_filename: str = Field(default="results.json", description="Saved JSON report under results/.")
+    results_filename: str = Field(default="distribution_report.json", description="Saved JSON report under results/.")
+
+    @model_validator(mode="after")
+    def _distinct_outputs(self) -> DistributionDiagnosticsConfig:
+        reserved = {"histogram.csv", "quantiles.csv", "diagnostics.csv"}
+        plot = Path(self.plot_filename).name
+        report = self.report_name.name
+        if plot in reserved | {report, "results.json", "result_record.json"} or report in reserved:
+            raise ValueError("Output filenames conflict with reserved results")
+        return self
+
+    @property
+    def report_name(self) -> Path:
+        """Keep the scientific report separate from canonical job records."""
+        name = Path(self.results_filename)
+        if name.name in {"results.json", "result_record.json"}:
+            return Path("distribution_report.json")
+        return name
 
     @classmethod
     def example(cls) -> dict:  # pragma: no cover
@@ -60,7 +80,7 @@ class DistributionDiagnosticsConfig(BaseConfig):  # type: ignore[misc]
             "random_seed": 0,
             "include_log": True,
             "plot_filename": "distribution_diagnostics.png",
-            "results_filename": "results.json",
+            "results_filename": "distribution_report.json",
         }
 
 
@@ -107,7 +127,14 @@ class DistributionDiagnosticsWorkflow(Workflow):  # type: ignore[misc]
             report_path, plot_path, metrics = self._analyze(results_dir, run_logger)
             status = JobStatus.COMPLETED
             extra = {"column": self.config.column}
-            paths = {"report_json": report_path, "plot_png": plot_path, "log": log_path}
+            paths = {
+                "diagnostics_csv": results_dir / "diagnostics.csv",
+                "histogram_csv": results_dir / "histogram.csv",
+                "quantiles_csv": results_dir / "quantiles.csv",
+                "report_json": report_path,
+                "plot_png": plot_path,
+                "log": log_path,
+            }
         except Exception as exc:  # pragma: no cover
             run_logger.exception("Distribution diagnostics failed")
             status = JobStatus.FAILED
@@ -136,7 +163,13 @@ class DistributionDiagnosticsWorkflow(Workflow):  # type: ignore[misc]
 
     def _analyze(self, results_dir: Path, run_logger: logging.Logger) -> tuple[Path, Path, dict]:
         cfg = self.config
-        df = pd.read_csv(cfg.csv_path)
+        x = self.numeric_values(cfg)
+        return self._analyze_values(x, results_dir, run_logger)
+
+    @staticmethod
+    def numeric_values(cfg: DistributionDiagnosticsConfig) -> np.ndarray:
+        """Load the selected numeric observations for validation and analysis."""
+        df = read_table(cfg.csv_path)
         if cfg.column not in df.columns:
             raise ValueError(f"Column '{cfg.column}' not found. Available: {list(df.columns)}")
 
@@ -145,6 +178,10 @@ class DistributionDiagnosticsWorkflow(Workflow):  # type: ignore[misc]
         if x.size == 0:
             raise ValueError("No numeric data found after coercion/dropna.")
 
+        return x
+
+    def _analyze_values(self, x: np.ndarray, results_dir: Path, run_logger: logging.Logger) -> tuple[Path, Path, dict]:
+        cfg = self.config
         counts = {
             "n_total": int(x.size),
             "n_pos": int(np.sum(x > 0)),
@@ -171,11 +208,14 @@ class DistributionDiagnosticsWorkflow(Workflow):  # type: ignore[misc]
             "recommendation": recommendation,
         }
 
-        report_path = results_dir / cfg.results_filename
-        report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        report_path = results_dir / cfg.report_name
+        report = finite_values(report)
+        write_diagnostics(results_dir / "diagnostics.csv", report)
+        report_path.write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
 
         plot_path = results_dir / cfg.plot_filename
-        self._save_plot(plot_path, x, logx, cfg, run_logger)
+        plotted = self._save_plot(plot_path, x, logx, cfg, run_logger)
+        write_series(results_dir, plotted)
 
         metrics = {
             "n_total": counts["n_total"],
@@ -184,7 +224,7 @@ class DistributionDiagnosticsWorkflow(Workflow):  # type: ignore[misc]
             "raw_dagostino_p": raw_tests.get("dagostino_p"),
             "recommendation": recommendation,
         }
-        return report_path, plot_path, metrics
+        return report_path, plot_path, scalar_metrics(metrics)
 
     def _describe_basic(self, x: np.ndarray) -> dict[str, float | int]:
         """Basic distribution summary statistics."""
@@ -213,6 +253,12 @@ class DistributionDiagnosticsWorkflow(Workflow):  # type: ignore[misc]
         n = int(x.size)
         rng = np.random.default_rng(seed)
 
+        if n >= 3 and np.all(x == x[0]):
+            return {
+                "shapiro_p": float("nan"), "shapiro_note": "constant",
+                "dagostino_p": float("nan"), "anderson_stat": float("nan"),
+                "anderson_5pct_crit": None, "anderson_pass_5pct": None,
+            }
         if n >= 3:
             x_sw = x if n <= sample_size else rng.choice(x, sample_size, replace=False)
             out["shapiro_p"] = float(stats.shapiro(x_sw).pvalue)
@@ -260,6 +306,8 @@ class DistributionDiagnosticsWorkflow(Workflow):  # type: ignore[misc]
 
         raw_score = score(raw_tests)
         log_score = score(log_tests)
+        if not np.isfinite(raw_score):
+            return "Insufficient variation or observations to assess normality"
         if log_desc and log_tests:
             try:
                 if (log_score > raw_score * 1.5) and (float(log_desc.get("skew", 0.0)) ** 2 < float(raw_desc.get("skew", 0.0)) ** 2):
@@ -277,7 +325,7 @@ class DistributionDiagnosticsWorkflow(Workflow):  # type: ignore[misc]
         logx: np.ndarray | None,
         cfg: DistributionDiagnosticsConfig,
         run_logger: logging.Logger,
-    ) -> None:
+    ) -> list[tuple[str, tuple, tuple]]:
         """Save histogram + Q–Q plots to disk."""
         import matplotlib
 
@@ -301,36 +349,38 @@ class DistributionDiagnosticsWorkflow(Workflow):  # type: ignore[misc]
         if nrows == 1:
             axes = np.array([axes])
 
-        axes[0, 0].hist(x_plot, bins=cfg.bins)
+        raw_hist = axes[0, 0].hist(x_plot, bins=cfg.bins)
         axes[0, 0].set_title("Histogram (raw)")
         axes[0, 0].set_xlabel(cfg.column)
         axes[0, 0].set_ylabel("count")
 
         qq_raw = x if x.size <= cfg.sample_size else rng.choice(x, cfg.sample_size, replace=False)
-        stats.probplot(qq_raw, dist="norm", plot=axes[0, 1])
+        raw_pairs, _ = stats.probplot(qq_raw, dist="norm", plot=axes[0, 1])
+        plotted = [("raw", raw_hist, raw_pairs)]
         axes[0, 1].set_title("Q–Q vs Normal (raw)")
 
         if can_log:
             log_plot = np.log(x_plot[x_plot > 0]) if x_plot.size else logx
-            axes[1, 0].hist(log_plot, bins=cfg.bins)
+            log_hist = axes[1, 0].hist(log_plot, bins=cfg.bins)
             axes[1, 0].set_title("Histogram (log of positive values)")
             axes[1, 0].set_xlabel(f"log({cfg.column})")
             axes[1, 0].set_ylabel("count")
 
             qq_log = logx if logx.size <= cfg.sample_size else rng.choice(logx, cfg.sample_size, replace=False)
-            stats.probplot(qq_log, dist="norm", plot=axes[1, 1])
+            log_pairs, _ = stats.probplot(qq_log, dist="norm", plot=axes[1, 1])
+            plotted.append(("ln_positive", log_hist, log_pairs))
             axes[1, 1].set_title("Q–Q vs Normal (log of positive values)")
 
         fig.suptitle(f"Distribution diagnostics for '{cfg.column}'", fontsize=14)
         fig.tight_layout()
         fig.savefig(plot_path, dpi=150)
         plt.close(fig)
+        return plotted
 
     def _default_run_directory(self, job_id: str) -> Path:
         if self.config.run_directory:
             return Path(self.config.run_directory)
-        date_folder = datetime.now().astimezone().date().isoformat()
-        return Path("runs") / date_folder / job_id
+        return default_run_directory("runs", job_id)
 
     def _write_config(self, path: Path) -> None:
         data = self.config.model_dump()
