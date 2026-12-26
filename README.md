@@ -71,7 +71,7 @@ print(result.paths["plot_png"])
 ## Tool: Distribution Diagnostics
 - **Section/Name:** `datascience` / `distribution-diagnostics`
 - **Purpose:** Diagnose whether a numeric column looks approximately normal or log-normal using summary stats, normality tests, and saved plots (histograms + Q–Q plots).
-- **Outputs:** `results/results.json` report and `results/distribution_diagnostics.png` plot under the job run directory.
+- **Outputs:** `results/distribution_report.json` report and `results/distribution_diagnostics.png` plot under the job run directory.
 
 ### Config example (YAML)
 ```yaml
@@ -83,7 +83,7 @@ sample_size: 5000
 random_seed: 0
 include_log: true
 plot_filename: distribution_diagnostics.png
-results_filename: results.json
+results_filename: distribution_report.json
 run_directory: runs/dist_demo
 ```
 
@@ -128,3 +128,27 @@ PyPI Trusted Publisher for the `idorsia` repository, `release.yml` workflow
 and `pypi` environment before pushing release tags. Runtime CADDForge
 dependencies must already be available publicly; publish core first,
 and publish docking/descriptors before MD.
+
+## Portable table tools (unreleased)
+
+With a Host v1 Core, upload a table and bind its handle as the sole item on
+`table`. Select columns from the retained file. Review uses the workflow parser
+and filters, so allow memory for the complete table. No molecular input is required.
+The standalone workflow examples above remain available with earlier Core.
+
+- `datascience/csv-scatter` requires numeric `x_column` and `y_column`. Select
+  optional numeric color, identifier, hover or SMILES columns only when present.
+  Use `csv_sep` and `csv_encoding` for alternate formats. Select a finite pair
+  after log filtering. Download `plot_html` as a trusted Bokeh artifact. It uses
+  CDN resources. With `export_filtered_data` enabled, `filtered_data_csv` and
+  `scatter_series_csv` preserve input order. The latter contains one-based parsed
+  data row numbers, original x and y values even on log axes, and optional color.
+- `datascience/distribution-diagnostics` reads a numeric `column` (default
+  `value`). Download `plot_png`, `report_json`, `diagnostics_csv`, `histogram_csv`
+  and `quantiles_csv` from the committed result. Histogram edges and counts use
+  the plotted subset after any clipping. Normal probability pairs use the original
+  unclipped sample subject to seeded downsampling. `ln_positive` denotes natural
+  logs of strictly positive observations. Missing statistics are null in JSON,
+  blank in the diagnostic table and absent from scalar metrics. Legacy report
+  names `results.json` and `result_record.json` map to `distribution_report.json`
+  to avoid overwriting Core records. Use the returned paths for all outputs.

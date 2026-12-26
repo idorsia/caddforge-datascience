@@ -40,10 +40,13 @@ from bokeh.plotting import figure
 from pydantic import Field, field_validator, model_validator
 
 from caddforge.config import BaseConfig
+from caddforge.core.execution import default_run_directory
 from caddforge.core.job import Job, JobStatus
 from caddforge.core.job_registry import record_job, update_status
 from caddforge.core.result import Result
 from caddforge.core.workflow import Workflow
+
+from ..tables import scalar_metrics, scatter_series
 
 logger = logging.getLogger(__name__)
 
@@ -195,8 +198,7 @@ class CsvScatterWorkflow(Workflow):
     def _default_run_directory(self, job_id: str) -> Path:
         if self.config.run_directory:
             return Path(self.config.run_directory)
-        date_folder = datetime.now().astimezone().date().isoformat()
-        return Path("runs") / date_folder / job_id
+        return default_run_directory("runs", job_id)
 
     def prepare_job(self) -> Job:
         """Build a job object with metadata and persisted config."""
@@ -257,7 +259,8 @@ class CsvScatterWorkflow(Workflow):
         optional = [col for col in optional if col]
         required_for_export = required + optional + (self.config.hover_columns or [])
 
-        missing = [col for col in required if col not in df.columns]
+        required_for_export = list(dict.fromkeys(required_for_export))
+        missing = [col for col in required_for_export if col not in df.columns]
         if missing:
             raise ValueError(f"Columns not found in CSV: {missing}")
 
@@ -798,12 +801,15 @@ class CsvScatterWorkflow(Workflow):
             paths: dict[str, Path] = {"plot_html": plot_path}
             if filtered_csv_path:
                 paths["filtered_data_csv"] = filtered_csv_path
+                series = results_dir / "scatter_series.csv"
+                scatter_series(series, cleaned_df, self.config.x_column, self.config.y_column, self.config.color_column)
+                paths["scatter_series_csv"] = series
 
             result_obj = Result(
                 job_id=job.id,
                 tool_name=self.tool_name,
                 status=JobStatus.COMPLETED,
-                metrics=metrics,
+                metrics=scalar_metrics(metrics),
                 paths=paths,
                 extra={
                     "columns": {

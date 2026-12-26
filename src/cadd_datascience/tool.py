@@ -2,13 +2,28 @@
 
 from __future__ import annotations
 
+from importlib.util import find_spec
+
 from caddforge.core import ArtifactKind, InputPort, ToolPlugin
 
 from .csv_scatter.workflow import CsvScatterConfig, CsvScatterWorkflow
-from .distribution_diagnostics.workflow import DistributionDiagnosticsConfig, DistributionDiagnosticsWorkflow
+from .distribution_diagnostics.workflow import (
+    DistributionDiagnosticsConfig,
+    DistributionDiagnosticsWorkflow,
+)
+
+if find_spec("caddforge.host") is not None:
+    from .host import DiagnosticsHost, ScatterHost
+else:
+
+    class DiagnosticsHost:
+        pass
+
+    class ScatterHost:
+        pass
 
 
-class CsvScatterTool(ToolPlugin):
+class CsvScatterTool(ScatterHost, ToolPlugin):
     """Plugin entry class for CSV scatter plotting."""
 
     section = "datascience"
@@ -18,7 +33,7 @@ class CsvScatterTool(ToolPlugin):
     input_ports = (InputPort("table", ArtifactKind.TABULAR_SCORES, "csv_path"),)
 
 
-class DistributionDiagnosticsTool(ToolPlugin):
+class DistributionDiagnosticsTool(DiagnosticsHost, ToolPlugin):
     """Plugin entry class for distribution diagnostics."""
 
     section = "datascience"

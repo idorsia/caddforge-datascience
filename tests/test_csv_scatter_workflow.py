@@ -57,3 +57,16 @@ def test_workflow_creates_plot_and_results(tmp_path: Path) -> None:
     # identity metrics are reported for both reference axes
     assert "r2_identity" in summary["metrics"]
     assert "r2_identity_yref" in summary["metrics"]
+
+
+def test_disabled_table_export(tmp_path: Path) -> None:
+    path = tmp_path / "input.csv"
+    _write_csv(path)
+    workflow = CsvScatterWorkflow(CsvScatterConfig(
+        csv_path=path, x_column="x", y_column="y", export_filtered_data=False,
+        run_directory=tmp_path / "run", registry_path=tmp_path / "registry.sqlite",
+    ))
+    result = workflow.run(workflow.prepare_job())
+    assert result.status == JobStatus.COMPLETED
+    assert set(result.paths) == {"plot_html"}
+    assert not list((tmp_path / "run" / "results").glob("*.csv"))
