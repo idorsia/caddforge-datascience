@@ -701,12 +701,12 @@ class CsvScatterWorkflow(Workflow):
 
                     function positive_label(direction, field, thr) {
                         var op = direction === "low" ? "&lt;=" : "&gt;=";
-                        return field + " " + op + " " + thr.toFixed(3);
+                        return field + " " + op + " " + String(thr);
                     }
 
                     function negative_label(direction, field, thr) {
                         var op = direction === "low" ? "&gt;" : "&lt;";
-                        return field + " " + op + " " + thr.toFixed(3);
+                        return field + " " + op + " " + String(thr);
                     }
 
                     var tp = 0, fp = 0, fn = 0, tn = 0;
