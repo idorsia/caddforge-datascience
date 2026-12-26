@@ -50,7 +50,7 @@ class DistributionDiagnosticsConfig(BaseConfig):  # type: ignore[misc]
         description="Also analyze log of positive values (requires at least 3 positive values).",
     )
     plot_filename: str = Field(default="distribution_diagnostics.png", description="Saved plot filename under results/.")
-    results_filename: str = Field(default="results.json", description="Saved JSON report under results/.")
+    results_filename: str = Field(default="distribution_report.json", description="Saved JSON report under results/.")
 
     @model_validator(mode="after")
     def _distinct_outputs(self) -> DistributionDiagnosticsConfig:
@@ -80,7 +80,7 @@ class DistributionDiagnosticsConfig(BaseConfig):  # type: ignore[misc]
             "random_seed": 0,
             "include_log": True,
             "plot_filename": "distribution_diagnostics.png",
-            "results_filename": "results.json",
+            "results_filename": "distribution_report.json",
         }
 
 

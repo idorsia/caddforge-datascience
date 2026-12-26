@@ -129,3 +129,22 @@ def test_file_only_batch(tmp_path: Path, scatter: bool) -> None:
             assert [int(r["count"]) for r in bins] == np.histogram(expected, bins=5)[
                 0
             ].tolist()
+
+
+def test_same_axis_single_column(tmp_path: Path) -> None:
+    client = Client(
+        sys.executable, {**os.environ, "CADDFORGE_HOST_ROOT": str(tmp_path / "state")}
+    )
+    tool = check_descriptor(client, "datascience/csv-scatter")
+    review = check_review(
+        client,
+        tool,
+        _upload(client, "value\n1\n2\n3\n"),
+        {"x_column": "value", "y_column": "value"},
+    )
+    points = _rows(_artifacts(client, review)["scatter_series_csv"])
+    assert [(row["x"], row["y"]) for row in points] == [
+        ("1", "1"),
+        ("2", "2"),
+        ("3", "3"),
+    ]

@@ -48,7 +48,7 @@ caddforge run datascience csv-scatter --config plot.yaml
 # Inspect job artifacts
 caddforge status <job-id>
 caddforge logs <job-id>
-ls runs/<date>/<job-id>/results
+ls runs/demo_plot/results
 ```
 
 ### Python usage
@@ -65,7 +65,7 @@ config = CsvScatterConfig(
 workflow = CsvScatterWorkflow(config)
 job = workflow.prepare_job()
 result = workflow.run(job)
-print(result.paths["plot_png"])
+print(result.paths["plot_html"])
 ```
 
 ## Tool: Distribution Diagnostics
@@ -91,7 +91,7 @@ run_directory: runs/dist_demo
 ```bash
 caddforge show-config datascience distribution-diagnostics
 caddforge run datascience distribution-diagnostics --config dist.yaml
-ls runs/<date>/<job-id>/results
+ls runs/dist_demo/results
 ```
 
 ### Python usage

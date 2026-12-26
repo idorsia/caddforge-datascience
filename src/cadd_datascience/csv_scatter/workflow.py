@@ -254,7 +254,13 @@ class CsvScatterWorkflow(Workflow):
         """Load CSV/TSV data with optional delimiter detection."""
         read_kwargs: dict[str, Any] = {"encoding": self.config.csv_encoding}
         if self.config.csv_sep is None:
-            read_kwargs.update({"sep": None, "engine": "python"})
+            # A delimiter sniffer can mistake a letter in a single header for a separator.
+            if self.config.x_column == self.config.y_column and list(
+                read_table(self.config.csv_path, nrows=0, **read_kwargs).columns
+            ) == [self.config.x_column]:
+                read_kwargs["sep"] = ","
+            else:
+                read_kwargs.update({"sep": None, "engine": "python"})
         else:
             read_kwargs["sep"] = self.config.csv_sep
         return read_table(self.config.csv_path, **read_kwargs)
@@ -509,9 +515,13 @@ class CsvScatterWorkflow(Workflow):
         y_max = float(np.nanmax(y_vals))
         # Equal slider limits are invalid in Bokeh. Keep thresholds and data unchanged.
         if x_min == x_max:
-            x_max += max(1.0, abs(x_min) * 0.01)
+            padding = max(1.0, abs(x_min) * 0.01)
+            x_min -= padding
+            x_max += padding
         if y_min == y_max:
-            y_max += max(1.0, abs(y_min) * 0.01)
+            padding = max(1.0, abs(y_min) * 0.01)
+            y_min -= padding
+            y_max += padding
         return x_thr, y_thr, {"x_min": x_min, "x_max": x_max, "y_min": y_min, "y_max": y_max}
 
     def _build_interactive_layout(self, df: pd.DataFrame, results_dir: Path, metrics_html: str) -> Path:
@@ -626,8 +636,8 @@ class CsvScatterWorkflow(Workflow):
                 value=y_thr,
                 width=260,
             )
-            x_input = TextInput(title="", value=f"{x_thr:.3f}", width=90)
-            y_input = TextInput(title="", value=f"{y_thr:.3f}", width=90)
+            x_input = TextInput(title="", value=str(x_thr), width=90)
+            y_input = TextInput(title="", value=str(y_thr), width=90)
 
             callback = CustomJS(
                 args=dict(
@@ -664,10 +674,13 @@ class CsvScatterWorkflow(Workflow):
                             y_slider.value = v2;
                         }
                     } else if (cb_obj === x_slider) {
-                        x_input.value = x_slider.value.toFixed(3);
+                        x_input.value = String(x_slider.value);
                     } else if (cb_obj === y_slider) {
-                        y_input.value = y_slider.value.toFixed(3);
+                        y_input.value = String(y_slider.value);
                     }
+
+                    if (cb_obj === x_input) x_input.value = String(x_slider.value);
+                    if (cb_obj === y_input) y_input.value = String(y_slider.value);
 
                     var x_thr = x_slider.value;
                     var y_thr = y_slider.value;
