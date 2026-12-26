@@ -57,6 +57,10 @@ def test_workflow_creates_plot_and_results(tmp_path: Path) -> None:
     # identity metrics are reported for both reference axes
     assert "r2_identity" in summary["metrics"]
     assert "r2_identity_yref" in summary["metrics"]
+    mixed = workflow._load_dataframe()
+    mixed.loc[2, "y"] = 5
+    metrics, _ = workflow._compute_metrics(mixed)
+    assert metrics["rmse_identity_log10"] == pytest.approx(1.0)
 
 
 def test_disabled_table_export(tmp_path: Path) -> None:

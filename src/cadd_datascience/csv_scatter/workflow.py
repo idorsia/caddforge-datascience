@@ -429,7 +429,8 @@ class CsvScatterWorkflow(Workflow):
         _ols_slope_log, _ols_intercept_log, r2_ols_logy, rmse_ols_logy = _ols(x_log, y_log)
 
         # Identity metrics in log space (requires both x and y > 0)
-        x_pos, y_pos = _finite_pairs(x, y, positive_y_only=True)
+        positive = (x_valid > 0) & (y_valid > 0)
+        x_pos, y_pos = x_valid[positive], y_valid[positive]
         x_log10 = np.log10(x_pos) if x_pos.size else x_pos
         y_log10 = np.log10(y_pos) if y_pos.size else y_pos
         r2_identity_log_xref, rmse_identity_log = _identity(x_log10, y_log10, reference="x")

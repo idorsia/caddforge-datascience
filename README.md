@@ -152,3 +152,9 @@ The standalone workflow examples above remain available with earlier Core.
   blank in the diagnostic table and absent from scalar metrics. Legacy report
   names `results.json` and `result_record.json` map to `distribution_report.json`
   to avoid overwriting Core records. Use the returned paths for all outputs.
+
+The portable checks reject surplus CSV fields that could otherwise shift row
+identities. Reusing one column on both axes is supported. Scatter identity
+statistics use floating-point differences, and log-space identity uses only
+pairs positive on both axes. Constant predictors have no unique fitted slope.
+Constant distributions have no normality-test decision.
